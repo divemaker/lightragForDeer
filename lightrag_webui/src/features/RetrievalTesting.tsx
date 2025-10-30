@@ -6,10 +6,12 @@ import { throttle } from '@/lib/utils'
 import { queryText, queryTextStream } from '@/api/lightrag'
 import { errorMessage } from '@/lib/utils'
 import { useSettingsStore } from '@/stores/settings'
+import { useSessionsStore } from '@/stores/sessions'
 import { useDebounce } from '@/hooks/useDebounce'
 import QuerySettings from '@/components/retrieval/QuerySettings'
 import { ChatMessage, MessageWithError } from '@/components/retrieval/ChatMessage'
-import { EraserIcon, SendIcon, CopyIcon } from 'lucide-react'
+import SessionManager from '@/components/sessions/SessionManager'
+import { EraserIcon, SendIcon, CopyIcon, MessageSquareIcon, PanelLeftIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -103,7 +105,39 @@ const parseCOTContent = (content: string) => {
 
 export default function RetrievalTesting() {
   const { t } = useTranslation()
-  const [messages, setMessages] = useState<MessageWithError[]>(() => {
+
+  // Session management
+  const {
+    currentSessionId,
+    currentSession,
+    setCurrentSession,
+    createNewSession,
+    getSessionHistory
+  } = useSessionsStore()
+
+  const [showSessionPanel, setShowSessionPanel] = useState(false)
+  const [sessionMessages, setSessionMessages] = useState<MessageWithError[]>([])
+
+  // Load session messages when session changes
+  useEffect(() => {
+    if (currentSessionId && currentSession) {
+      const formattedMessages = currentSession.messages.map((msg, index) => ({
+        id: `session-${currentSessionId}-${index}`,
+        role: msg.role as 'user' | 'assistant',
+        content: msg.content,
+        timestamp: msg.timestamp,
+        mermaidRendered: true,
+        latexRendered: true,
+        isError: false
+      }))
+      setSessionMessages(formattedMessages)
+    } else {
+      setSessionMessages([])
+    }
+  }, [currentSessionId, currentSession])
+
+  // Use session messages if session is active, otherwise use local history
+  const messages = currentSessionId ? sessionMessages : (() => {
     try {
       const history = useSettingsStore.getState().retrievalHistory || []
       // Ensure each message from history has a unique ID and mermaidRendered status
@@ -132,7 +166,8 @@ export default function RetrievalTesting() {
       console.error('Error loading history:', error)
       return [] // Return an empty array if there's an error
     }
-  })
+  })()
+
   const [inputValue, setInputValue] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [inputError, setInputError] = useState('') // Error message for input
@@ -350,15 +385,30 @@ export default function RetrievalTesting() {
         ? 3
         : configuredHistoryTurns
 
+      // Create session if this is the first message in a non-session context
+      let sessionToUse = currentSessionId
+      if (!currentSessionId && !modeOverride) {
+        try {
+          const newSession = await createNewSession(undefined, actualQuery)
+          sessionToUse = newSession.session_id
+          toast.success(t('sessions.autoCreated', 'New session created'))
+        } catch (error) {
+          console.error('Failed to create session:', error)
+          // Continue without session if creation fails
+        }
+      }
+
       const queryParams = {
         ...state.querySettings,
         query: actualQuery,
-        conversation_history: effectiveHistoryTurns > 0
+        session_id: sessionToUse,
+        save_to_session: true,
+        conversation_history: effectiveHistoryTurns > 0 && !sessionToUse
           ? prevMessages
             .filter((m) => m.isError !== true)
             .slice(-effectiveHistoryTurns * 2)
             .map((m) => ({ role: m.role, content: m.content }))
-          : [],
+          : [], // Only use local history if no session
         ...(modeOverride ? { mode: modeOverride } : {})
       }
 
@@ -415,17 +465,24 @@ export default function RetrievalTesting() {
           thinkingStartTime.current = null
         }
 
-        // Save history with error handling
+        // Save messages with error handling
         try {
-          useSettingsStore
-            .getState()
-            .setRetrievalHistory([...prevMessages, userMessage, assistantMessage])
+          if (currentSessionId) {
+            // Messages are automatically saved to session via API
+            // Just update local state for immediate UI updates
+            setSessionMessages(prev => [...prev, userMessage, assistantMessage])
+          } else {
+            // Save to local history
+            useSettingsStore
+              .getState()
+              .setRetrievalHistory([...prevMessages, userMessage, assistantMessage])
+          }
         } catch (error) {
-          console.error('Error saving retrieval history:', error)
+          console.error('Error saving messages:', error)
         }
       }
     },
-    [inputValue, isLoading, messages, setMessages, t, scrollToBottom]
+    [inputValue, isLoading, messages, setMessages, t, scrollToBottom, currentSessionId, createNewSession, setSessionMessages]
   )
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -613,9 +670,15 @@ export default function RetrievalTesting() {
 
 
   const clearMessages = useCallback(() => {
-    setMessages([])
-    useSettingsStore.getState().setRetrievalHistory([])
-  }, [setMessages])
+    if (currentSessionId) {
+      // Clear session messages
+      setSessionMessages([])
+    } else {
+      // Clear local history
+      setMessages([])
+      useSettingsStore.getState().setRetrievalHistory([])
+    }
+  }, [currentSessionId, setMessages, setSessionMessages])
 
   // Handle copying message content with robust clipboard support
   const handleCopyMessage = useCallback(async (message: MessageWithError) => {
@@ -681,7 +744,50 @@ export default function RetrievalTesting() {
 
   return (
     <div className="flex size-full gap-2 px-2 pb-12 overflow-hidden">
+      {/* Session Panel */}
+      <div className={`${showSessionPanel ? 'w-80' : 'w-0'} transition-all duration-300 overflow-hidden`}>
+        <SessionManager
+          onSessionSelect={(sessionId) => {
+            setCurrentSession(sessionId)
+            setShowSessionPanel(false)
+          }}
+          currentSessionId={currentSessionId}
+        />
+      </div>
+
+      {/* Main Chat Area */}
       <div className="flex grow flex-col gap-4">
+        {/* Session Header */}
+        <div className="flex items-center justify-between p-2 border-b">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowSessionPanel(!showSessionPanel)}
+            >
+              <PanelLeftIcon className="h-4 w-4" />
+            </Button>
+            <div className="flex items-center gap-2">
+              <MessageSquareIcon className="h-4 w-4" />
+              <span className="font-medium">
+                {currentSessionId
+                  ? (currentSession?.title || t('sessions.current', 'Current Session'))
+                  : t('sessions.newChat', 'New Chat')
+                }
+              </span>
+            </div>
+          </div>
+          {!currentSessionId && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowSessionPanel(true)}
+            >
+              <MessageSquareIcon className="h-4 w-4 mr-1" />
+              {t('sessions.manage', 'Manage Sessions')}
+            </Button>
+          )}
+        </div>
         <div className="relative grow">
           <div
             ref={messagesContainerRef}

@@ -4,6 +4,7 @@ This module contains all query-related routes for the LightRAG API.
 
 import json
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -78,6 +79,16 @@ class QueryRequest(BaseModel):
         description="Stores past conversation history to maintain context. Format: [{'role': 'user/assistant', 'content': 'message'}].",
     )
 
+    session_id: Optional[str] = Field(
+        default=None,
+        description="Session ID for conversation context management. If provided, will automatically load conversation history from the session.",
+    )
+
+    save_to_session: Optional[bool] = Field(
+        default=True,
+        description="Whether to save this query and response to the session context. Only applies when session_id is provided.",
+    )
+
     user_prompt: Optional[str] = Field(
         default=None,
         description="User-provided prompt for the query. If provided, this will be used instead of the default value from prompt template.",
@@ -136,6 +147,14 @@ class QueryResponse(BaseModel):
         default=None,
         description="Reference list (Disabled when include_references=False, /query/data always includes references.)",
     )
+    session_id: Optional[str] = Field(
+        default=None,
+        description="Session ID if the query was associated with a session",
+    )
+    session_title: Optional[str] = Field(
+        default=None,
+        description="Session title if the query was associated with a session",
+    )
 
 
 class QueryDataResponse(BaseModel):
@@ -162,6 +181,44 @@ class StreamChunkResponse(BaseModel):
     error: Optional[str] = Field(
         default=None, description="Error message if processing fails"
     )
+
+
+async def save_session_messages(session_id: str, user_query: str, assistant_response: str,
+                              references: Optional[List[Dict[str, str]]] = None,
+                              mode: Optional[str] = None):
+    """Helper function to save messages to session"""
+    try:
+        from .session_routes import session_storage, SessionMessage
+
+        if session_id in session_storage:
+            session = session_storage[session_id]
+
+            # Add user message
+            user_message = SessionMessage(
+                role="user",
+                content=user_query,
+                metadata={"timestamp": datetime.utcnow().isoformat()}
+            )
+            session.messages.append(user_message)
+
+            # Add assistant response
+            assistant_message = SessionMessage(
+                role="assistant",
+                content=assistant_response,
+                metadata={
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "references": references,
+                    "mode": mode
+                }
+            )
+            session.messages.append(assistant_message)
+
+            session.updated_at = datetime.utcnow()
+
+            logger.info(f"Saved query and response to session {session_id}")
+    except Exception as session_error:
+        logger.error(f"Failed to save to session {session_id}: {str(session_error)}")
+        # Don't raise exception, just log the error
 
 
 def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
@@ -337,11 +394,35 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                 - 500: Internal processing error (e.g., LLM service unavailable)
         """
         try:
-            param = request.to_query_params(
-                False
-            )  # Ensure stream=False for non-streaming endpoint
-            # Force stream=False for /query endpoint regardless of include_references setting
+            # Handle session context if session_id is provided
+            conversation_history = request.conversation_history or []
+            session_title = None
+
+            if request.session_id:
+                # Import here to avoid circular imports
+                from .session_routes import session_storage
+
+                if request.session_id in session_storage:
+                    session = session_storage[request.session_id]
+
+                    # Load conversation history from session
+                    session_messages = session.messages
+                    if session_messages:
+                        conversation_history = [
+                            {"role": msg.role, "content": msg.content}
+                            for msg in session_messages
+                        ]
+                        logger.info(f"Loaded {len(conversation_history)} messages from session {request.session_id}")
+
+                    session_title = session.title
+                else:
+                    logger.warning(f"Session {request.session_id} not found, proceeding without session context")
+
+            param = request.to_query_params(False)
             param.stream = False
+
+            # Set conversation history from session if available
+            param.conversation_history = conversation_history
 
             # Unified approach: always use aquery_llm for both cases
             result = await rag.aquery_llm(request.query, param=param)
@@ -355,11 +436,52 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
             if not response_content:
                 response_content = "No relevant context found for the query."
 
+            # Save to session if requested and session_id is provided
+            if request.session_id and request.save_to_session:
+                try:
+                    from .session_routes import session_storage, SessionMessage
+
+                    if request.session_id in session_storage:
+                        session = session_storage[request.session_id]
+
+                        # Add user message
+                        user_message = SessionMessage(
+                            role="user",
+                            content=request.query,
+                            metadata={"timestamp": datetime.utcnow().isoformat()}
+                        )
+                        session.messages.append(user_message)
+
+                        # Add assistant response
+                        assistant_message = SessionMessage(
+                            role="assistant",
+                            content=response_content,
+                            metadata={
+                                "timestamp": datetime.utcnow().isoformat(),
+                                "references": references if request.include_references else None,
+                                "mode": param.mode
+                            }
+                        )
+                        session.messages.append(assistant_message)
+
+                        session.updated_at = datetime.utcnow()
+
+                        logger.info(f"Saved query and response to session {request.session_id}")
+                except Exception as session_error:
+                    logger.error(f"Failed to save to session {request.session_id}: {str(session_error)}")
+                    # Don't fail the query if session saving fails
+
             # Return response with or without references based on request
+            response_data = {
+                "response": response_content,
+                "session_id": request.session_id,
+                "session_title": session_title if request.session_id else None
+            }
+
             if request.include_references:
-                return QueryResponse(response=response_content, references=references)
-            else:
-                return QueryResponse(response=response_content, references=None)
+                response_data["references"] = references
+
+            return QueryResponse(**response_data)
         except Exception as e:
             trace_exception(e)
             raise HTTPException(status_code=500, detail=str(e))
@@ -556,9 +678,37 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
             Use streaming mode for real-time interfaces and non-streaming for batch processing.
         """
         try:
+            # Handle session context if session_id is provided
+            conversation_history = request.conversation_history or []
+            session_title = None
+            accumulated_response = ""
+
+            if request.session_id:
+                # Import here to avoid circular imports
+                from .session_routes import session_storage
+
+                if request.session_id in session_storage:
+                    session = session_storage[request.session_id]
+
+                    # Load conversation history from session
+                    session_messages = session.messages
+                    if session_messages:
+                        conversation_history = [
+                            {"role": msg.role, "content": msg.content}
+                            for msg in session_messages
+                        ]
+                        logger.info(f"Loaded {len(conversation_history)} messages from session {request.session_id}")
+
+                    session_title = session.title
+                else:
+                    logger.warning(f"Session {request.session_id} not found, proceeding without session context")
+
             # Use the stream parameter from the request, defaulting to True if not specified
             stream_mode = request.stream if request.stream is not None else True
             param = request.to_query_params(stream_mode)
+
+            # Set conversation history from session if available
+            param.conversation_history = conversation_history
 
             from fastapi.responses import StreamingResponse
 
@@ -566,6 +716,7 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
             result = await rag.aquery_llm(request.query, param=param)
 
             async def stream_generator():
+                nonlocal accumulated_response
                 # Extract references and LLM response from unified result
                 references = result.get("data", {}).get("references", [])
                 llm_response = result.get("llm_response", {})
@@ -573,17 +724,32 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                 if llm_response.get("is_streaming"):
                     # Streaming mode: send references first, then stream response chunks
                     if request.include_references:
-                        yield f"{json.dumps({'references': references})}\n"
+                        references_data = {'references': references}
+                        if request.session_id:
+                            references_data['session_id'] = request.session_id
+                            references_data['session_title'] = session_title
+                        yield f"{json.dumps(references_data)}\n"
 
                     response_stream = llm_response.get("response_iterator")
                     if response_stream:
                         try:
                             async for chunk in response_stream:
                                 if chunk:  # Only send non-empty content
+                                    accumulated_response += chunk
                                     yield f"{json.dumps({'response': chunk})}\n"
                         except Exception as e:
                             logging.error(f"Streaming error: {str(e)}")
                             yield f"{json.dumps({'error': str(e)})}\n"
+
+                    # Save complete streaming response to session after streaming ends
+                    if request.session_id and request.save_to_session and accumulated_response:
+                        await save_session_messages(
+                            request.session_id,
+                            request.query,
+                            accumulated_response,
+                            references if request.include_references else None,
+                            param.mode
+                        )
                 else:
                     # Non-streaming mode: send complete response in one message
                     response_content = llm_response.get("content", "")
@@ -594,8 +760,21 @@ def create_query_routes(rag, api_key: Optional[str] = None, top_k: int = 60):
                     complete_response = {"response": response_content}
                     if request.include_references:
                         complete_response["references"] = references
+                    if request.session_id:
+                        complete_response["session_id"] = request.session_id
+                        complete_response["session_title"] = session_title
 
                     yield f"{json.dumps(complete_response)}\n"
+
+                    # Save to session for non-streaming responses
+                    if request.session_id and request.save_to_session:
+                        await save_session_messages(
+                            request.session_id,
+                            request.query,
+                            response_content,
+                            references if request.include_references else None,
+                            param.mode
+                        )
 
             return StreamingResponse(
                 stream_generator(),
