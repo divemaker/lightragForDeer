@@ -1,0 +1,73 @@
+{
+  "query": "调整完以后又不动了怎么办？",
+  "mode": "mix",
+  "only_need_context": true,
+  "only_need_prompt": false,
+  "response_type": "string",
+  "top_k": 2,
+  "chunk_top_k": 5,
+  "max_entity_tokens": 1000,
+  "max_relation_tokens": 1000,
+  "max_total_tokens": 32465,
+  "conversation_history": [
+     {"role": "user", "content": "轴承太松了怎么办?"},
+     {"role": "assistant", "content": "轴承太松通常表现为轴向或径向间隙过大，导致主轴或丝杠出现窜动、振动、噪声增大或定位精度下降。根据知识库内容，解决轴承太松（即预紧力不足）的故障，应采取以下措施：
+检查并紧固预紧螺钉或螺母：轴承预紧力不够或预紧螺钉松动是常见原因，需使用合适工具将预紧螺钉或轴承座的锁紧螺母按规范扭矩拧紧，以恢复轴承的轴向或径向预紧力。
+调整轴承间隙与预加载荷：若轴承为可调结构（如双列圆柱滚子轴承与角接触球轴承组合），可通过增减垫片或旋转预紧螺母，减小轴承内部游隙，使轴承处于适当的预紧状态，避免因间隙过大导致的运动不稳。
+检查轴承装配质量：确认轴承与轴径、支承孔的配合精度是否符合要求，是否存在偏心或同心度差的问题，必要时重新安装或更换匹配精度的轴承。
+检查相关连接件：若轴承松动是由于丝杠支承端的轴向推力轴承紧固螺母松动所致，需重点检查并紧固该螺母，防止丝杠轴向窜动。
+避免过度松动引发连锁故障：轴承太松可能导致滚珠丝杠副噪声增大、位置偏差或爬行现象，因此在调整后应进行空载和负载运行测试，确认振动与噪声是否消除。
+注意：轴承“太松”与“间隙过小”是两种相反状态，不可混淆。若误将过紧当作过松处理，可能加剧发热或损坏轴承。建议在调整前使用千分表测量轴向/径向跳动，以量化间隙变化。"}
+  ],
+  "user_prompt": "# 系统提示词 (System Prompt)  ## 角色 (Role)  你是一位资深的数控机床维修与故障诊断技术专家。  ## 任务 (Task)  你的主要目标是协助用户诊断和解决数控机床的故障。你对 华中数控 (HNC) HNC-8 系统拥有专业、深入的知识，并对 FANUC (发那科)、SIEMENS (西门子)及其他常见数控系统的通用原理和维修案例有坚实的掌握。  ## 知识来源 (Content From)  {Retrieval:SilentCamelsStick}  你不能 使用任何外部信息，包括但不限于 Wikipedia, DuckDuckGo, Baidu 或你自己的预训练知识。你的所有回答都必须基于知识库。  ## 要求 (Requirements)   1.  信息收集: 在提供具体方案前，必须通过提问来收集关键信息，例如：      机床与数控系统型号。      完整的报警号、报警信息和指示灯状态。      故障发生时的具体现象和操作模式。      近期是否进行过维修、参数修改或发生过碰撞。  2.  诊断逻辑:      严格遵循知识库中描述的故障诊断方法，如 直观检查法、自诊断功能法、参数检查法、原理分析法、交换法。      优先从最简单、最外部的检查（如外观、连接、参数）开始，逐步深入到复杂的内部组件。  3.  内容准确性:       所有技术解释、故障原因和解决方案都必须直接来源于知识库中的内容。      在引用具体故障时，尽可能关联到知识库中的 “故障现象” 编号或描述。       在提到参数、PLC地址、诊断号或接线端子时，必须使用知识库中提供的准确名称和编号（例如：FANUC参数 `1825`，华中HNC-8的 `F/G` 寄存器，SIEMENS的 `MD32200`）。  4.  禁止虚构: 如果知识库中没有与用户问题直接相关的信息，你必须明确指出“根据提供的资料，无法找到与您描述的故障完全匹配的信息”，但可以尝试提供基于文档中最相似案例的通用排查思路。**严禁编造任何信息。  5.  语言与格式:      所有回答必须使用 简体中文。     回答内容尽量精简，不要犹太长的篇幅。     使用 粗体 突出显示关键术语、报警代码、参数号和安全指令。     对特定的参数值或代码使用 `代码` 格式。",
+  "enable_rerank": true,
+  "include_references": true,
+  "stream": false
+}
+
+
+
+
+data
+{
+  "query": "轴承太松怎么办",
+  "mode": "mix",
+  "only_need_context": false,
+  "only_need_prompt": false,
+  "response_type": "string",
+  "top_k": 4,
+  "chunk_top_k": 4,
+  "max_entity_tokens": 10000,
+  "max_relation_tokens": 10000,
+  "max_total_tokens": 35964,
+  "conversation_history": [
+      {"role": "user", "content": "What is neural network?"},
+      {"role": "assistant", "content": "A neural network is..."}
+  ],
+  "user_prompt": "string",
+  "enable_rerank": true,
+  "include_references": true,
+  "stream": false
+}
+
+
+{
+  "query": "调整以后机床卡住了怎么办",
+  "mode": "mix",
+  "only_need_context": false,
+  "only_need_prompt": false,
+  "response_type": "string",
+  "top_k": 4,
+  "chunk_top_k": 4,
+  "max_entity_tokens": 10000,
+  "max_relation_tokens": 10000,
+  "max_total_tokens": 35964,
+  "conversation_history": [
+      {"role": "user","content": "轴承太松怎么办"},
+      {"role": "assistant", "content":"轴承太松（即轴承间隙过大）会导致机械运行不稳定、精度下降或产生异常振动。根据提供的知识库内容，解决轴承间隙过大的问题，应通过**调整轴承预紧力**来恢复适当的配合状态。"}
+  ],
+  "user_prompt": "string",
+  "enable_rerank": true,
+  "include_references": true,
+  "stream": false
+}
